@@ -273,15 +273,29 @@
 
 <!-- JavaScript für Download-Tracking und Analytics -->
 <script>
-  // Track successful donation
+  // Track successful donation – nur einmal je Spende und Browser.
+  // Wer die Seite später erneut öffnet (Tab wiederhergestellt, Neuladen,
+  // Unterlagen herunterladen), soll die Spende nicht noch einmal melden.
   document.addEventListener('DOMContentLoaded', function() {
-    if (window.NGUEAnalytics) {
-      window.NGUEAnalytics.trackDonation(
-        'einzelspende',
-        {{ donation.total_amount }},
-        {{ donation.verse_count }}
-      );
+    if (!window.NGUEAnalytics || typeof window.plausible !== 'function') {
+      return;
     }
+    var trackedKey = 'donation-tracked-{{ donation.id }}';
+    try {
+      if (window.localStorage.getItem(trackedKey)) {
+        return;
+      }
+    } catch (e) {
+      // localStorage nicht verfügbar: wie bisher melden
+    }
+    window.NGUEAnalytics.trackDonation(
+      'einzelspende',
+      {{ donation.total_amount }},
+      {{ donation.verse_count }}
+    );
+    try {
+      window.localStorage.setItem(trackedKey, '1');
+    } catch (e) {}
   });
 
   function trackDownload(documentType, donationId) {
