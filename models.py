@@ -873,11 +873,24 @@ class Certificate(db.Model):
         if not all(c in allowed_chars for c in self.file_path):
             return False
             
-        # No path traversal
-        normalized = os.path.normpath(self.file_path)
-        if '..' in normalized:
+        # No path traversal: check the raw segments. os.path.normpath() would
+        # resolve '..' first ("/certificates/../etc" -> "/etc") and hide it.
+        if '..' in self.file_path.replace('\\', '/').split('/'):
             return False
-            
+
+        # Absolute paths must lie inside the certificate storage directory
+        # (only checkable inside an app context)
+        if os.path.isabs(self.file_path):
+            try:
+                from flask import current_app
+                base_dir = current_app.config.get('CERTIFICATE_STORAGE_PATH')
+            except RuntimeError:
+                base_dir = None
+            if base_dir:
+                base = os.path.abspath(base_dir)
+                if os.path.commonpath([base, os.path.abspath(self.file_path)]) != base:
+                    return False
+
         return True
     
     @classmethod
