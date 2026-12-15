@@ -84,7 +84,11 @@ COPY --from=builder /opt/venv /opt/venv
 RUN groupadd -r flaskapp && \
     useradd -r -g flaskapp -u 1000 flaskapp && \
     mkdir -p /app /app/flask_session /app/logs /app/certificates /app/uploads && \
-    chown -R flaskapp:flaskapp /app
+    chown -R flaskapp:flaskapp /app && \
+    # Home mit beschreibbarem Cache: sonst meldet Fontconfig bei jeder
+    # PDF-Erzeugung "No writable cache directories" (WeasyPrint)
+    mkdir -p /home/flaskapp/.cache/fontconfig && \
+    chown -R flaskapp:flaskapp /home/flaskapp
 
 # Set working directory
 WORKDIR /app
