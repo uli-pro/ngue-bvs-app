@@ -1051,30 +1051,35 @@ def cleanup_reservations():
 from itsdangerous import TimestampSigner, BadSignature, SignatureExpired
 
 
-def _contact_form_signer():
-    return TimestampSigner(app.config["SECRET_KEY"], salt="kontakt-form")
+def _form_token(salt):
+    """Signierter Zeitstempel für ein Formular (verstecktes Feld form_token)."""
+    return TimestampSigner(app.config["SECRET_KEY"], salt=salt).sign(b"ok").decode()
 
 
-def _contact_form_too_fast(token):
+def _form_too_fast(token, salt, min_seconds):
     """True, wenn der Zeitstempel fehlt, ungültig ist oder das Formular zu schnell abgeschickt wurde.
 
-    Die Spam-Bots vom 19.12.2026 schickten das Formular 2–4 Sekunden nach dem Laden ab;
-    ein Mensch braucht für Name, E-Mail und Nachricht deutlich länger.
+    Die Spam-Bots vom 19.12.2026 schickten das Kontaktformular 2–4 Sekunden nach dem Laden ab;
+    ein Mensch braucht zum Ausfüllen deutlich länger.
     """
-    min_seconds = app.config.get("CONTACT_FORM_MIN_SECONDS", 8)
     try:
-        _, ts = _contact_form_signer().unsign(token or "", max_age=24 * 3600, return_timestamp=True)
+        _, ts = TimestampSigner(app.config["SECRET_KEY"], salt=salt).unsign(
+            token or "", max_age=24 * 3600, return_timestamp=True)
     except (BadSignature, SignatureExpired):
         return True
     age = (datetime.now(ts.tzinfo) - ts).total_seconds()
     return age < min_seconds
 
 
+def _contact_form_too_fast(token):
+    return _form_too_fast(token, "kontakt-form", app.config.get("CONTACT_FORM_MIN_SECONDS", 8))
+
+
 def _render_contact_form(form_data=None):
     return render_template(
         "kontakt.html",
         form_data=form_data or {},
-        form_token=_contact_form_signer().sign(b"ok").decode(),
+        form_token=_form_token("kontakt-form"),
     )
 
 
@@ -1122,7 +1127,7 @@ def kontakt():
         )
     except Exception as e:
         app.logger.error(f"Contact form error: {e}")
-        flash("Es gab ein Problem beim Versenden Ihrer Nachricht. Bitte versuchen Sie es später erneut oder schreiben Sie direkt an info@vers-patenschaft.de.", "error")
+        flash("Es gab ein Problem beim Versenden Ihrer Nachricht. Bitte versuchen Sie es später erneut.", "error")
         return _render_contact_form(f)
 
     app.logger.info(f"Contact form submitted by {f['name']} ({f['email']})")
@@ -1204,6 +1209,7 @@ def _speaker_form_context(form_data=None):
         'talk_clips': _available_clips(SPEAKER_TALK_CLIPS),
         'workshop_reels': _available_clips(SPEAKER_WORKSHOP_REELS),
         'today': datetime.now().strftime('%Y-%m-%d'),
+        'form_token': _form_token("vortrag-form"),
     }
 
 
@@ -1227,6 +1233,10 @@ def vortrag():
     f["privacy"] = bool(request.form.get("privacy"))
 
     errors = []
+    if _form_too_fast(request.form.get("form_token"), "vortrag-form",
+                      app.config.get("SPEAKER_FORM_MIN_SECONDS", 8)):
+        app.logger.warning(f"Speaker form submitted too fast from IP {request.remote_addr}")
+        errors.append("Das ging sehr schnell. Bitte prüfen Sie Ihre Angaben und senden Sie das Formular noch einmal ab.")
     if not f["organization"]:
         errors.append("Bitte geben Sie Ihre Gemeinde oder Organisation an.")
     if not f["contact_name"]:
@@ -1285,7 +1295,7 @@ def vortrag():
     except Exception as e:
         db.session.rollback()
         app.logger.error(f"Speaker request could not be saved: {e}")
-        errors = ["Es gab ein Problem beim Speichern Ihrer Anfrage. Bitte versuchen Sie es später erneut oder schreiben Sie an info@vers-patenschaft.de."]
+        errors = ["Es gab ein Problem beim Speichern Ihrer Anfrage. Bitte versuchen Sie es später erneut."]
         return render_template("vortrag.html", errors=errors, **_speaker_form_context(f)), 500
 
     # Die Anfrage ist gespeichert. Ein Mailfehler darf sie nicht mehr verlieren:
@@ -1437,7 +1447,7 @@ def weihnachtskarten():
     except Exception as e:
         db.session.rollback()
         app.logger.error(f"Card request could not be saved: {e}")
-        errors = ["Es gab ein Problem beim Speichern. Bitte versuch es später noch einmal oder schreib an info@vers-patenschaft.de."]
+        errors = ["Es gab ein Problem beim Speichern. Bitte versuch es später noch einmal."]
         return render_template("weihnachtskarten.html", **_card_form_context(campaign, f, errors)), 500
 
     app.logger.info(f"Card request #{req.id} saved ({req.postal_code} {req.city}, {req.country})"

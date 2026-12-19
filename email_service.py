@@ -602,7 +602,11 @@ class EmailService:
             raise EmailServiceError(f"Failed to send contact form email: {e}")
 
     def send_speaker_request_email(self, req, admin_url: str) -> bool:
-        """Referenten-Anfrage (Formular /vortrag) an info@ senden und Eingangsbestätigung an den Absender.
+        """Referenten-Anfrage (Formular /vortrag) an info@ senden.
+
+        Keine Bestätigung an den Absender: Die Adresse info@ soll nicht bekannt werden,
+        und Bots könnten Bestätigungen an fremde Adressen auslösen (19.12.2026).
+        Die Bestätigung für den Absender ist die Seite /vortrag/danke.
 
         Args:
             req: SpeakerRequest-Objekt (bereits gespeichert, hat eine id)
@@ -610,7 +614,6 @@ class EmailService:
 
         Returns:
             bool: True, wenn die Benachrichtigung an das Team verschickt wurde.
-            Die Bestätigung an den Absender darf fehlschlagen, ohne dass die Anfrage verloren geht.
 
         Raises:
             EmailServiceError: wenn die Benachrichtigung an das Team nicht verschickt werden kann
@@ -631,22 +634,6 @@ class EmailService:
             if not success:
                 raise EmailServiceError("Failed to send speaker request notification to team")
             self.logger.info(f"Speaker request #{req.id} sent to {recipient_email} from {req.email}")
-
-            try:
-                confirm_html, confirm_text = self._render_template(
-                    'speaker_request_confirmation', req=req, timestamp=timestamp
-                )
-                if self.provider.send_email(
-                    to_email=req.email,
-                    subject="Ihre Anfrage an Ulrich Probst (NGÜ)",
-                    html_body=confirm_html,
-                    text_body=confirm_text
-                ):
-                    self.logger.info(f"Speaker request confirmation sent to {req.email}")
-                else:
-                    self.logger.warning(f"Speaker request confirmation to {req.email} failed (notification sent)")
-            except Exception as e:
-                self.logger.warning(f"Failed to send speaker request confirmation to {req.email}: {e}")
 
             return True
 

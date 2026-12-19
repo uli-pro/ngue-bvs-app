@@ -456,6 +456,7 @@
           <div class="card-body p-4">
             <form method="POST" action="/vortrag#anfrage" class="needs-validation" novalidate>
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="form_token" value="{{ form_token }}">
 
               <!-- Honeypot: für Menschen unsichtbar, Bots füllen es aus -->
               <div style="position: absolute; left: -5000px;" aria-hidden="true">
