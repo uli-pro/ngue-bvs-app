@@ -1048,55 +1048,91 @@ def cleanup_reservations():
 # CONTACT ROUTES
 # ==========================================
 
+from itsdangerous import TimestampSigner, BadSignature, SignatureExpired
+
+
+def _contact_form_signer():
+    return TimestampSigner(app.config["SECRET_KEY"], salt="kontakt-form")
+
+
+def _contact_form_too_fast(token):
+    """True, wenn der Zeitstempel fehlt, ungültig ist oder das Formular zu schnell abgeschickt wurde.
+
+    Die Spam-Bots vom 19.12.2026 schickten das Formular 2–4 Sekunden nach dem Laden ab;
+    ein Mensch braucht für Name, E-Mail und Nachricht deutlich länger.
+    """
+    min_seconds = app.config.get("CONTACT_FORM_MIN_SECONDS", 8)
+    try:
+        _, ts = _contact_form_signer().unsign(token or "", max_age=24 * 3600, return_timestamp=True)
+    except (BadSignature, SignatureExpired):
+        return True
+    age = (datetime.now(ts.tzinfo) - ts).total_seconds()
+    return age < min_seconds
+
+
+def _render_contact_form(form_data=None):
+    return render_template(
+        "kontakt.html",
+        form_data=form_data or {},
+        form_token=_contact_form_signer().sign(b"ok").decode(),
+    )
+
+
 @app.route("/kontakt", methods=["GET", "POST"])
-@limiter.limit("3 per minute")
+@limiter.limit("3 per minute", methods=["POST"])
 def kontakt():
-    """Contact page with spam protection (rate limit, honeypot, email notification)"""
-    if request.method == "POST":
-        try:
-            # Honeypot check - if filled, it's a bot
-            if request.form.get("website"):
-                app.logger.warning(f"Honeypot triggered from IP {request.remote_addr}")
-                # Show success to bot (don't reveal we detected them)
-                flash("Vielen Dank für Ihre Nachricht! Wir werden uns in Kürze bei Ihnen melden.", "success")
-                return redirect(url_for("index"))
+    """Kontaktformular mit Spamschutz (Rate-Limit, Honeypot, Zeittest), Benachrichtigung an info@."""
+    if request.method != "POST":
+        return _render_contact_form()
 
-            # Validate required fields
-            name = request.form.get("name", "").strip()
-            email = request.form.get("email", "").strip()
-            subject = request.form.get("subject", "Allgemeine Anfrage").strip()
-            message = request.form.get("message", "").strip()
+    # Honeypot: Bots füllen das versteckte Feld aus. Erfolg vortäuschen, nichts senden.
+    if request.form.get("website"):
+        app.logger.warning(f"Honeypot triggered on /kontakt from IP {request.remote_addr}")
+        return redirect(url_for("kontakt_danke"))
 
-            if not name or not email or not message:
-                flash("Bitte füllen Sie alle Pflichtfelder aus.", "error")
-                return render_template("kontakt.html")
+    f = {
+        "name": request.form.get("name", "").strip(),
+        "email": request.form.get("email", "").strip(),
+        "subject": request.form.get("subject", "").strip(),
+        "message": request.form.get("message", "").strip(),
+    }
 
-            # Basic email validation
-            if "@" not in email or "." not in email.split("@")[1]:
-                flash("Bitte geben Sie eine gültige E-Mail-Adresse ein.", "error")
-                return render_template("kontakt.html")
+    if _contact_form_too_fast(request.form.get("form_token")):
+        app.logger.warning(f"Contact form submitted too fast from IP {request.remote_addr}")
+        flash("Das ging sehr schnell. Bitte prüfen Sie Ihre Angaben und senden Sie das Formular noch einmal ab.", "warning")
+        return _render_contact_form(f)
 
-            # Send email via email service
-            email_service.send_contact_form_email(
-                name=name,
-                email=email,
-                subject=subject,
-                message=message,
-                # Keine Bestätigung an die eingegebene Adresse: Bots nutzten sie,
-                # um eigenen Text über unseren Absender zu verschicken (19.12.2026).
-                send_confirmation=False
-            )
+    if not f["name"] or not f["email"] or not f["message"]:
+        flash("Bitte füllen Sie alle Pflichtfelder aus.", "error")
+        return _render_contact_form(f)
 
-            app.logger.info(f"Contact form submitted by {name} ({email})")
-            flash("Vielen Dank für Ihre Nachricht! Wir werden uns in Kürze bei Ihnen melden.", "success")
-            return redirect(url_for("index"))
+    if "@" not in f["email"] or "." not in f["email"].split("@")[-1]:
+        flash("Bitte geben Sie eine gültige E-Mail-Adresse ein.", "error")
+        return _render_contact_form(f)
 
-        except Exception as e:
-            app.logger.error(f"Contact form error: {e}")
-            flash("Es gab ein Problem beim Versenden Ihrer Nachricht. Bitte versuchen Sie es später erneut oder kontaktieren Sie uns direkt per E-Mail.", "error")
-            return render_template("kontakt.html")
+    try:
+        # Keine Bestätigung an die eingegebene Adresse: Bots nutzten sie,
+        # um eigenen Text über unseren Absender zu verschicken (19.12.2026).
+        email_service.send_contact_form_email(
+            name=f["name"],
+            email=f["email"],
+            subject=f["subject"] or "Allgemeine Anfrage",
+            message=f["message"],
+            send_confirmation=False
+        )
+    except Exception as e:
+        app.logger.error(f"Contact form error: {e}")
+        flash("Es gab ein Problem beim Versenden Ihrer Nachricht. Bitte versuchen Sie es später erneut oder schreiben Sie direkt an info@vers-patenschaft.de.", "error")
+        return _render_contact_form(f)
 
-    return render_template("kontakt.html")
+    app.logger.info(f"Contact form submitted by {f['name']} ({f['email']})")
+    return redirect(url_for("kontakt_danke"))
+
+
+@app.route("/kontakt/danke")
+def kontakt_danke():
+    """Bestätigungsseite nach dem Absenden des Kontaktformulars."""
+    return render_template("kontakt-danke.html")
 
 # ==========================================
 # REFERENTEN-ANFRAGE (Vortrag / Predigt buchen)
