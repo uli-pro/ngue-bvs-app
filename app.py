@@ -1082,11 +1082,13 @@ def kontakt():
                 email=email,
                 subject=subject,
                 message=message,
-                send_confirmation=True
+                # Keine Bestätigung an die eingegebene Adresse: Bots nutzten sie,
+                # um eigenen Text über unseren Absender zu verschicken (19.12.2026).
+                send_confirmation=False
             )
 
             app.logger.info(f"Contact form submitted by {name} ({email})")
-            flash(f"Vielen Dank für Ihre Nachricht, {name}! Wir haben Ihnen eine Bestätigung per E-Mail gesendet und werden uns in Kürze bei Ihnen melden.", "success")
+            flash("Vielen Dank für Ihre Nachricht! Wir werden uns in Kürze bei Ihnen melden.", "success")
             return redirect(url_for("index"))
 
         except Exception as e:
